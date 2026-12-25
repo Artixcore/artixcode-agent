@@ -16,6 +16,8 @@ from provider_settings import install
 install(app)
 from universal_gateway import install as install_discovery
 install_discovery(app)
+from agent_routes import install as install_routes
+install_routes(app)
 jobs = {}
 lock = threading.Lock()
 
