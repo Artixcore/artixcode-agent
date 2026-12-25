@@ -51,7 +51,11 @@ async def guard(request: Request, call_next):
         return JSONResponse({"detail":"Invalid host"},status_code=403)
     if request.url.path.startswith("/api/") and (request.headers.get("x-studio-token") != TOKEN or request.headers.get("origin") not in (None,"http://127.0.0.1:8765")):
         return JSONResponse({"detail":"Forbidden"},status_code=403)
-    return await call_next(request)
+    response=await call_next(request)
+    response.headers["Referrer-Policy"]="no-referrer"
+    response.headers["X-Content-Type-Options"]="nosniff"
+    if request.url.path.startswith("/api/"): response.headers["Cache-Control"]="no-store"
+    return response
 
 @app.get("/")
 def home():
@@ -72,14 +76,14 @@ class Reply(BaseModel):
 
 @app.get("/api/state")
 def state():
-    with db() as c:
+    with closing(db()) as c, c:
         repos = [r[0] for r in c.execute("SELECT path FROM repos")]
     usage = []
     if (STATE/"state.sqlite3").exists():
-        with sqlite3.connect(STATE/"state.sqlite3") as c:
+        with closing(sqlite3.connect(STATE/"state.sqlite3")) as c, c:
             if c.execute("SELECT 1 FROM sqlite_master WHERE name='usage'").fetchone():
                 usage = c.execute("SELECT day,SUM(amount) FROM usage GROUP BY day ORDER BY day DESC LIMIT 31").fetchall()
-    with db() as c:
+    with closing(db()) as c, c:
         history = [{"id":r[0],"path":r[1],"task":VAULT.open(r[2],"history.task"),"mode":r[3],"status":r[4],"log":VAULT.open(r[5],"history.log")} for r in c.execute("SELECT * FROM history ORDER BY rowid DESC LIMIT 50")]
     with lock:
         return {"history":history,"repos":repos,"jobs":[{"id":k,"status":v["status"],"approval":v.get("approval"),"mode":v["mode"],"role":v.get("role"),"log":v["log"][-30000:]} for k,v in jobs.items()],"usage":usage}
@@ -91,7 +95,7 @@ def register(body: Repo):
         root = subprocess.check_output(["git","-C",str(p),"rev-parse","--show-toplevel"],text=True,timeout=10,stderr=subprocess.DEVNULL).strip()
     except (OSError,subprocess.SubprocessError):
         raise HTTPException(400,"Not a Git repository")
-    with db() as c:
+    with closing(db()) as c, c:
         c.execute("INSERT OR IGNORE INTO repos VALUES (?)",(root,))
     return {"path":root}
 
@@ -106,7 +110,7 @@ def start(body: Task):
         raise HTTPException(400,"Unsupported mode")
     if any(x in body.path for x in "\r\n"):
         raise HTTPException(400,"Invalid path")
-    with db() as c:
+    with closing(db()) as c, c:
         if not c.execute("SELECT 1 FROM repos WHERE path=?",(body.path,)).fetchone():
             raise HTTPException(400,"Register repository first")
     if body.conversation:
@@ -124,7 +128,7 @@ def start(body: Task):
         job={"status":"queued","log":"","mode":body.mode,"process":None,"answered":set(),"cancel":threading.Event(),"approval":None}
         job["conversation"]=body.conversation
         jobs[key]=job
-    with db() as c:
+    with closing(db()) as c, c:
         c.execute("INSERT INTO history VALUES (?,?,?,?,?,?)",(key,body.path,VAULT.seal(body.task,"history.task"),body.mode,"queued",VAULT.seal("","history.log")))
     threading.Thread(target=queued_worker,args=(job,body,key),daemon=True).start()
     return {"id":key}
@@ -165,7 +169,7 @@ def queued_worker(job,body,key):
         with lock:
             if job["cancel"].is_set(): job["status"]="cancelled"
             status,log=job["status"],job["log"]
-        with db() as c:
+        with closing(db()) as c, c:
             c.execute("UPDATE history SET status=?,log=? WHERE id=?",(status,VAULT.seal(log,"history.log"),key))
 
 def team_worker(job,body,key):
@@ -278,21 +282,21 @@ class Note(Repo):
 @app.post("/api/notes")
 def save_note(body: Note):
     registered(body.path)
-    with db() as c:
+    with closing(db()) as c, c:
         c.execute("INSERT INTO notes(path,message) VALUES (?,?)",(body.path,VAULT.seal(body.message,"notes.message")))
     return {"ok":True}
 
 @app.post("/api/notes/list")
 def notes(body: Repo):
     registered(body.path)
-    with db() as c:
+    with closing(db()) as c, c:
         return {"messages":[VAULT.open(r[0],"notes.message") for r in c.execute("SELECT message FROM notes WHERE path=? ORDER BY id DESC LIMIT 50",(body.path,))]}
 
 class Browse(Repo):
     file: str = Field(default="",max_length=4096)
 
 def registered(path):
-    with db() as c:
+    with closing(db()) as c, c:
         if not c.execute("SELECT 1 FROM repos WHERE path=?",(path,)).fetchone():
             raise HTTPException(400,"Register repository first")
     return Path(path).resolve()
@@ -338,7 +342,12 @@ if (BASE/"studio-ui"/"dist"/"assets").is_dir():
     app.mount("/assets",StaticFiles(directory=BASE/"studio-ui"/"dist"/"assets"),name="assets")
 
 if __name__=="__main__":
-    with db() as c:
+    with closing(db()) as c, c:
         c.execute("UPDATE history SET status=\x27interrupted\x27 WHERE status IN (\x27queued\x27,\x27running\x27)")
     print("Open http://127.0.0.1:8765 and paste this session token into Studio:",TOKEN,flush=True)
+    if "--no-browser" not in sys.argv:
+        import webbrowser
+        @app.on_event("startup")
+        def launch_browser():
+            threading.Timer(1.0,lambda: webbrowser.open("http://127.0.0.1:8765/#session="+TOKEN)).start()
     uvicorn.run(app,host="127.0.0.1",port=8765,access_log=False)
