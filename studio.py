@@ -69,7 +69,7 @@ def register(body: Repo):
     return {"path":root}
 
 def worker(job, body, key):
-    if body.mode == "team":
+    if body.mode in ("team","proposal"):
         return team_worker(job,body,key)
     try:
         p = subprocess.Popen([sys.executable,"-u",str(BASE/"artixcode_agent.py")],cwd=BASE,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,encoding="utf-8",errors="replace",bufsize=1,env={**os.environ,"PYTHONIOENCODING":"utf-8"})
@@ -98,7 +98,7 @@ def worker(job, body, key):
 
 @app.post("/api/tasks")
 def start(body: Task):
-    if body.mode not in ("architecture","audit","security","chat","team"):
+    if body.mode not in ("architecture","audit","security","chat","team","proposal"):
         raise HTTPException(400,"Read-only modes only")
     if any(x in body.path for x in "\r\n"):
         raise HTTPException(400,"Invalid path")
@@ -120,7 +120,7 @@ def start(body: Task):
 def reply(key: str, body: Reply):
     with lock:
         j=jobs.get(key)
-        if j and j["mode"]=="team" and j["status"]=="running" and j.get("approval"):
+        if j and j["mode"] in ("team","proposal") and j["status"]=="running" and j.get("approval"):
             if body.approval_id != j["approval"]["id"]:
                 raise HTTPException(409,"Stale approval")
             j["decision"]=body.value=="YES"
@@ -193,7 +193,11 @@ def team_worker(job,body,key):
         if job["cancel"].is_set(): raise InterruptedError()
         return decision
     try:
-        run_team(Path(body.path),body.task,list(ROLES),approve,emit)
+        if body.mode == "proposal":
+            from proposal_engine import propose
+            propose(Path(body.path),body.task,approve,emit)
+        else:
+            run_team(Path(body.path),body.task,list(ROLES),approve,emit)
         with lock: job["status"]="finished"
     except Exception as exc:
         with lock:
