@@ -2,7 +2,7 @@
 import os, sys, secrets, sqlite3, subprocess, threading, queue, uuid, json, datetime
 from pathlib import Path
 from fastapi import FastAPI, Request, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import uvicorn
@@ -17,6 +17,7 @@ lock = threading.Lock()
 
 def db():
     c = sqlite3.connect(STATE/"studio.sqlite3")
+    c.execute("CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, path TEXT, message TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS repos(path TEXT PRIMARY KEY)")
     c.execute("CREATE TABLE IF NOT EXISTS history(id TEXT PRIMARY KEY, path TEXT, task TEXT, mode TEXT, status TEXT, log TEXT)")
     return c
@@ -24,9 +25,9 @@ def db():
 @app.middleware("http")
 async def guard(request: Request, call_next):
     if request.headers.get("host") != "127.0.0.1:8765":
-        return __import__("fastapi").responses.JSONResponse({"detail":"Invalid host"},status_code=403)
+        return JSONResponse({"detail":"Invalid host"},status_code=403)
     if request.url.path.startswith("/api/") and (request.headers.get("x-studio-token") != TOKEN or request.headers.get("origin") not in (None,"http://127.0.0.1:8765")):
-        return __import__("fastapi").responses.JSONResponse({"detail":"Forbidden"},status_code=403)
+        return JSONResponse({"detail":"Forbidden"},status_code=403)
     return await call_next(request)
 
 @app.get("/")
@@ -39,6 +40,7 @@ class Task(Repo):
     task: str = Field(min_length=1,max_length=8000)
     mode: str = "architecture"
 class Reply(BaseModel):
+    approval_id: str = ""
     value: str = Field(max_length=8000)
 
 @app.get("/api/state")
@@ -53,7 +55,7 @@ def state():
     with db() as c:
         history = [{"id":r[0],"path":r[1],"task":r[2],"mode":r[3],"status":r[4],"log":r[5]} for r in c.execute("SELECT * FROM history ORDER BY rowid DESC LIMIT 50")]
     with lock:
-        return {"history":history,"repos":repos,"jobs":[{"id":k,"status":v["status"],"log":v["log"][-30000:]} for k,v in jobs.items()],"usage":usage}
+        return {"history":history,"repos":repos,"jobs":[{"id":k,"status":v["status"],"approval":v.get("approval"),"mode":v["mode"],"log":v["log"][-30000:]} for k,v in jobs.items()],"usage":usage}
 
 @app.post("/api/repos")
 def register(body: Repo):
@@ -67,10 +69,14 @@ def register(body: Repo):
     return {"path":root}
 
 def worker(job, body, key):
+    if body.mode == "team":
+        return team_worker(job,body,key)
     try:
         p = subprocess.Popen([sys.executable,"-u",str(BASE/"artixcode_agent.py")],cwd=BASE,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,encoding="utf-8",errors="replace",bufsize=1,env={**os.environ,"PYTHONIOENCODING":"utf-8"})
         with lock:
             job["process"]=p
+            if job["cancel"].is_set():
+                p.terminate()
         # Only fixed initial answers; all disclosure and budget approvals are manual.
         p.stdin.write(body.path+"\n"+body.task.replace("\r"," ").replace("\n"," ")+"\n")
         p.stdin.flush()
@@ -92,7 +98,7 @@ def worker(job, body, key):
 
 @app.post("/api/tasks")
 def start(body: Task):
-    if body.mode not in ("architecture","audit","security","chat"):
+    if body.mode not in ("architecture","audit","security","chat","team"):
         raise HTTPException(400,"Read-only modes only")
     if any(x in body.path for x in "\r\n"):
         raise HTTPException(400,"Invalid path")
@@ -100,20 +106,27 @@ def start(body: Task):
         if not c.execute("SELECT 1 FROM repos WHERE path=?",(body.path,)).fetchone():
             raise HTTPException(400,"Register repository first")
     with lock:
-        if any(j["status"]=="running" for j in jobs.values()):
-            raise HTTPException(409,"One active task allowed")
+        if sum(j["status"] in ("running","queued") for j in jobs.values()) >= 5:
+            raise HTTPException(409,"Queue full")
         key=uuid.uuid4().hex
-        job={"status":"running","log":"","mode":body.mode,"process":None,"answered":set()}
+        job={"status":"queued","log":"","mode":body.mode,"process":None,"answered":set(),"cancel":threading.Event(),"approval":None}
         jobs[key]=job
     with db() as c:
-        c.execute("INSERT INTO history VALUES (?,?,?,?,?,?)",(key,body.path,body.task,body.mode,"running",""))
-    threading.Thread(target=worker,args=(job,body,key),daemon=True).start()
+        c.execute("INSERT INTO history VALUES (?,?,?,?,?,?)",(key,body.path,body.task,body.mode,"queued",""))
+    threading.Thread(target=queued_worker,args=(job,body,key),daemon=True).start()
     return {"id":key}
 
 @app.post("/api/tasks/{key}/reply")
 def reply(key: str, body: Reply):
     with lock:
         j=jobs.get(key)
+        if j and j["mode"]=="team" and j["status"]=="running" and j.get("approval"):
+            if body.approval_id != j["approval"]["id"]:
+                raise HTTPException(409,"Stale approval")
+            j["decision"]=body.value=="YES"
+            j["approval"]=None
+            j["wake"].set()
+            return {"ok":True}
         if not j or j["status"]!="running" or not j["process"]:
             raise HTTPException(409,"No active process")
         log=j["log"]
@@ -139,9 +152,69 @@ def reply(key: str, body: Reply):
 def stop(key: str):
     with lock:
         j=jobs.get(key)
-        if not j or not j["process"] or j["status"]!="running": raise HTTPException(409,"Not running")
-        j["process"].terminate()
+        if not j or j["status"] not in ("running","queued"): raise HTTPException(409,"Not running")
+        j["cancel"].set()
+        if j.get("wake"): j["wake"].set()
+        if j["process"]: j["process"].terminate()
     return {"ok":True}
+
+execution_lock = threading.Lock()
+
+def queued_worker(job,body,key):
+    with execution_lock:
+        with lock:
+            cancelled=job["cancel"].is_set()
+            job["status"]="cancelled" if cancelled else "running"
+        if not cancelled:
+            worker(job,body,key)
+        with lock:
+            if job["cancel"].is_set(): job["status"]="cancelled"
+            status,log=job["status"],job["log"]
+        with db() as c:
+            c.execute("UPDATE history SET status=?,log=? WHERE id=?",(status,log,key))
+
+def team_worker(job,body,key):
+    from team_engine import run_team, ROLES
+    def emit(message):
+        with lock:
+            job["log"]=(job["log"]+str(message)+"\n")[-30000:]
+        if job["cancel"].is_set(): raise InterruptedError()
+    def approve(prompt):
+        if job["cancel"].is_set(): raise InterruptedError()
+        wake=threading.Event()
+        with lock:
+            job["wake"]=wake
+            job["approval"]={"id":uuid.uuid4().hex,"prompt":prompt}
+            job["decision"]=False
+        wake.wait(300)
+        with lock:
+            job["approval"]=None
+            decision=job["decision"]
+        if job["cancel"].is_set(): raise InterruptedError()
+        return decision
+    try:
+        run_team(Path(body.path),body.task,list(ROLES),approve,emit)
+        with lock: job["status"]="finished"
+    except Exception as exc:
+        with lock:
+            job["status"]="failed"
+            job["log"]=(job["log"]+"\nTeam stopped: "+type(exc).__name__)[-30000:]
+
+class Note(Repo):
+    message: str = Field(min_length=1,max_length=8000)
+
+@app.post("/api/notes")
+def save_note(body: Note):
+    registered(body.path)
+    with db() as c:
+        c.execute("INSERT INTO notes(path,message) VALUES (?,?)",(body.path,body.message))
+    return {"ok":True}
+
+@app.post("/api/notes/list")
+def notes(body: Repo):
+    registered(body.path)
+    with db() as c:
+        return {"messages":[r[0] for r in c.execute("SELECT message FROM notes WHERE path=? ORDER BY id DESC LIMIT 50",(body.path,))]}
 
 class Browse(Repo):
     file: str = Field(default="",max_length=4096)
