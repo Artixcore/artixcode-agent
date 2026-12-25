@@ -67,7 +67,12 @@ def main():
         data = r.json()
         if not data.get("success"):
             raise RuntimeError("Cloudflare inference failed")
-        return json.loads(re.sub(r"^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$","",data["result"]["response"].strip()))
+        response = data["result"]["response"]
+        if isinstance(response, str):
+            response = json.loads(re.sub(r"^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$", "", response.strip()))
+        if not isinstance(response, dict):
+            raise ValueError("Expected a JSON object from Cloudflare")
+        return response
     branch = "artixcode/agent-"+uuid.uuid4().hex[:10]
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)/"repo"
