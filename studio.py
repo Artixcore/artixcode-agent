@@ -30,6 +30,9 @@ def db():
     c.execute("CREATE TABLE IF NOT EXISTS history(id TEXT PRIMARY KEY, path TEXT, task TEXT, mode TEXT, status TEXT, log TEXT)")
     return c
 
+from github_workspace import install as install_workspace
+install_workspace(app, db, STATE)
+
 @app.middleware("http")
 async def guard(request: Request, call_next):
     if request.headers.get("host") != "127.0.0.1:8765":
