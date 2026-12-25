@@ -1,4 +1,4 @@
-"""Artixcode V02.1 preview: bounded task-based coding. Use a disposable VM."""
+"""Artixcode V02.2 preview: bounded task-based coding. Use a disposable VM."""
 import os, re, json, subprocess, tempfile, uuid, sqlite3
 from pathlib import Path
 import requests
@@ -72,7 +72,55 @@ def main():
             response = json.loads(re.sub(r"^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$", "", response.strip()))
         if not isinstance(response, dict):
             raise ValueError("Expected a JSON object from Cloudflare")
+        print(f"API requests: {calls}/12")
         return response
+    mode = input("Mode [auto/chat/audit/architecture/security/develop/fix/test/refactor]: ").strip().lower() or "auto"
+    modes = {"chat","audit","architecture","security","develop","fix","test","refactor"}
+    if mode == "auto":
+        mode = ask('Classify task. Return {"mode":"chat|audit|architecture|security|develop|fix|test|refactor"}. Review and check requests are read-only unless explicit edits are requested.', {"task":task}).get("mode")
+    if mode not in modes:
+        raise ValueError("Invalid task mode")
+    print("Task mode:", mode)
+    if mode == "chat":
+        print(ask('Answer the technical question. Return {"answer":"..."}', {"task":task}).get("answer"))
+        return
+    if mode in {"audit","architecture","security"}:
+        candidates = shortlist(root,task)
+        findings = []
+        remaining = list(candidates)
+        for step in range(4):
+            if not remaining:
+                break
+            plan = ask('Act as a repository analyst. Select up to 2 files to inspect next. Return {"files":["path"],"reason":"..."}', {"task":task,"mode":mode,"candidates":remaining,"previous":findings[-1:]})
+            selected = plan.get("files")
+            if not isinstance(selected,list) or not 1<=len(selected)<=2 or any(not isinstance(p,str) or p not in remaining for p in selected):
+                raise ValueError("Invalid audit selection")
+            print("Selected:",selected)
+            if not approve("Send selected source files for read-only analysis?"):
+                break
+            source = {p:safe(root,p).read_text(encoding="utf-8") for p in selected}
+            report = ask('Act as a specialist reviewer. Return {"findings":"..."} with file references, uncertainty and actionable recommendations. Do not propose full file replacements.', {"task":task,"mode":mode,"source":source})
+            findings.append({"files":selected,"findings":str(report.get("findings",""))[:4000]})
+            remaining = [p for p in remaining if p not in selected]
+            print(json.dumps(findings[-1],indent=2,ensure_ascii=False))
+            if not approve("Inspect another batch?"):
+                break
+        if findings:
+            print(json.dumps(ask('Synthesize a scoped report. Return {"summary":"...","recommendations":"...","limitations":"..."}. Do not claim full repository coverage.', {"task":task,"mode":mode,"findings":findings}),indent=2,ensure_ascii=False))
+        print("Read-only task finished. No files changed.")
+        return
+    if mode == "test":
+        print("Use a disposable VM with synthetic data. Test mode does not modify or push source.")
+        command = json.loads(input("Trusted test command JSON array: "))
+        if not isinstance(command,list) or not command or not all(isinstance(x,str) for x in command):
+            raise ValueError("Invalid test command")
+        if approve("Run trusted tests in the local repository?"):
+            env = {k:v for k,v in os.environ.items() if k.upper() in {"PATH","SYSTEMROOT","WINDIR","TEMP","TMP","PATHEXT"}}
+            with tempfile.TemporaryDirectory() as home:
+                env.update(HOME=home,USERPROFILE=home,APP_ENV="testing")
+                result = subprocess.run(command,cwd=root,env=env,timeout=300)
+            print("Test exit code:",result.returncode)
+        return
     branch = "artixcode/agent-"+uuid.uuid4().hex[:10]
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)/"repo"
@@ -87,6 +135,7 @@ def main():
             feedback = ""
             for attempt in range(3):
                 source = {p:safe(work,p).read_text(encoding="utf-8") for p in selected}
+                print("Selected source files:", selected)
                 if not approve("Send selected files to Cloudflare?"):
                     return
                 edits = ask('Return {"edits":[{"path":"existing selected path","content":"complete file"}]}. Preserve unrelated code.',{"task":task,"plan":plan,"source":source,"feedback":feedback})["edits"]
@@ -102,7 +151,8 @@ def main():
                 git(work,"add","--",*selected)
                 diff = git(work,"diff","--cached","--no-ext-diff")
                 if not diff:
-                    raise ValueError("No changes")
+                    print("No code changes proposed. Task ended without commit or push.")
+                    return
                 print(diff)
                 if not approve("Send diff for AI review?"):
                     return
