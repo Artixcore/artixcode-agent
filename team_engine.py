@@ -12,13 +12,17 @@ ROLES = {
     "security": "Review security risks and distinguish evidence from hypotheses.",
     "qa": "Design regression tests and acceptance criteria; do not claim tests ran.",
 }
-def run_team(root, task, roles, approve, emit):
+def run_team(root, task, roles, approve, emit, activity=lambda role: None):
     from model_gateway import infer
     if not roles or len(set(roles))!=len(roles) or any(r not in ROLES for r in roles):
         raise ValueError("Invalid roles")
     def ask(role, instruction, data):
+        activity(role)
         emit(role+": inference requested")
-        result=infer(role,{"instruction":instruction,**data},approve)
+        try:
+            result=infer(role,{"instruction":instruction,**data},approve)
+        finally:
+            activity("executive")
         if result is None: raise InterruptedError("Inference declined")
         return result
     if not approve("Start specialist review with at most "+str(len(roles)+2)+" individually approved inference requests?"):
