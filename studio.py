@@ -67,7 +67,7 @@ def state():
     with db() as c:
         history = [{"id":r[0],"path":r[1],"task":r[2],"mode":r[3],"status":r[4],"log":r[5]} for r in c.execute("SELECT * FROM history ORDER BY rowid DESC LIMIT 50")]
     with lock:
-        return {"history":history,"repos":repos,"jobs":[{"id":k,"status":v["status"],"approval":v.get("approval"),"mode":v["mode"],"log":v["log"][-30000:]} for k,v in jobs.items()],"usage":usage}
+        return {"history":history,"repos":repos,"jobs":[{"id":k,"status":v["status"],"approval":v.get("approval"),"mode":v["mode"],"role":v.get("role"),"log":v["log"][-30000:]} for k,v in jobs.items()],"usage":usage}
 
 @app.post("/api/repos")
 def register(body: Repo):
@@ -145,6 +145,9 @@ def queued_worker(job,body,key):
             c.execute("UPDATE history SET status=?,log=? WHERE id=?",(status,log,key))
 
 def team_worker(job,body,key):
+    def activity(role):
+        with lock: job["role"]=role
+    activity("executive")
     def emit(message):
         with lock:
             job["log"]=(job["log"]+str(message)+"\n")[-30000:]
@@ -176,7 +179,7 @@ def team_worker(job,body,key):
         else:
             from team_engine import run_team, ROLES
             roles={"architecture":["architect"],"audit":["architect","backend","qa"],"security":["security"],"team":list(ROLES)}[body.mode]
-            run_team(Path(body.path),body.task,roles,approve,emit)
+            run_team(Path(body.path),body.task,roles,approve,emit,activity=activity)
         with lock: job["status"]="finished"
     except Exception as exc:
         with lock:
