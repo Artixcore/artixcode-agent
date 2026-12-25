@@ -19,6 +19,9 @@ def infer(operation, data, approve, economy_enabled=False):
     cfg=dotenv_values(Path(__file__).resolve().parent/".env",interpolate=False)
     account=os.getenv("CF_ACCOUNT_ID") or cfg.get("CF_ACCOUNT_ID")
     token=os.getenv("CF_API_TOKEN") or cfg.get("CF_API_TOKEN")
+    from provider_settings import get_credential
+    session=get_credential("cloudflare")
+    if session: token,account=session
     if not account or not re.fullmatch(r"[a-fA-F0-9]{32}",account) or not token:
         raise ValueError("Missing credentials")
     daily=int(cfg.get("ARTIX_DAILY_MICROUSD") or "500000")
