@@ -18,6 +18,8 @@ from universal_gateway import install as install_discovery
 install_discovery(app)
 from agent_routes import install as install_routes
 install_routes(app)
+from github_connection import install as install_github
+install_github(app)
 jobs = {}
 lock = threading.Lock()
 
