@@ -71,30 +71,7 @@ def register(body: Repo):
 def worker(job, body, key):
     if body.mode in ("team","proposal"):
         return team_worker(job,body,key)
-    try:
-        p = subprocess.Popen([sys.executable,"-u",str(BASE/"artixcode_agent.py")],cwd=BASE,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,encoding="utf-8",errors="replace",bufsize=1,env={**os.environ,"PYTHONIOENCODING":"utf-8"})
-        with lock:
-            job["process"]=p
-            if job["cancel"].is_set():
-                p.terminate()
-        # Only fixed initial answers; all disclosure and budget approvals are manual.
-        p.stdin.write(body.path+"\n"+body.task.replace("\r"," ").replace("\n"," ")+"\n")
-        p.stdin.flush()
-        while True:
-            ch=p.stdout.read(1)
-            if not ch: break
-            with lock:
-                job["log"]=(job["log"]+ch)[-30000:]
-                job["prompt_seq"]=job.get("prompt_seq",0)+1
-        code=p.wait()
-        with lock: job["status"]="finished" if code==0 else "failed"
-    except Exception:
-        with lock: job["status"]="failed"
-    finally:
-        with lock:
-            status, log = job["status"], job["log"]
-        with db() as c:
-            c.execute("UPDATE history SET status=?,log=? WHERE id=?",(status,log,key))
+    return team_worker(job,body,key)
 
 @app.post("/api/tasks")
 def start(body: Task):
@@ -120,32 +97,14 @@ def start(body: Task):
 def reply(key: str, body: Reply):
     with lock:
         j=jobs.get(key)
-        if j and j["mode"] in ("team","proposal") and j["status"]=="running" and j.get("approval"):
+        if j and j["status"]=="running" and j.get("approval"):
             if body.approval_id != j["approval"]["id"]:
                 raise HTTPException(409,"Stale approval")
             j["decision"]=body.value=="YES"
             j["approval"]=None
             j["wake"].set()
             return {"ok":True}
-        if not j or j["status"]!="running" or not j["process"]:
-            raise HTTPException(409,"No active process")
-        log=j["log"]
-        # Only respond to known read-only CLI prompts. Never accept arbitrary stdin.
-        prompts=["Allow selected source disclosure to Cloudflare and up to 12 API requests? [type YES]: ","Send selected source files for read-only analysis? [type YES]: ","Inspect another batch? [type YES]: "]
-        tail=log.splitlines()[-1] if log.splitlines() else ""
-        if tail.startswith("Allow estimated gross budget ") and tail.endswith(" [type YES]: "):
-            value="YES" if body.value=="YES" else "NO"
-        elif tail.endswith("Mode [auto/chat/audit/architecture/security/develop/fix/test/refactor]: "):
-            value=j["mode"]
-        elif any(tail.endswith(x) for x in prompts):
-            value="YES" if body.value=="YES" else "NO"
-        else:
-            raise HTTPException(409,"No recognized approval prompt")
-        marker=(j.get("prompt_seq",0),tail)
-        if marker in j["answered"]: raise HTTPException(409,"Already answered")
-        j["answered"].add(marker)
-        j["process"].stdin.write(value+"\n")
-        j["process"].stdin.flush()
+        raise HTTPException(409,"No pending structured approval")
     return {"ok":True}
 
 @app.post("/api/tasks/{key}/stop")
@@ -174,7 +133,6 @@ def queued_worker(job,body,key):
             c.execute("UPDATE history SET status=?,log=? WHERE id=?",(status,log,key))
 
 def team_worker(job,body,key):
-    from team_engine import run_team, ROLES
     def emit(message):
         with lock:
             job["log"]=(job["log"]+str(message)+"\n")[-30000:]
@@ -186,18 +144,24 @@ def team_worker(job,body,key):
             job["wake"]=wake
             job["approval"]={"id":uuid.uuid4().hex,"prompt":prompt}
             job["decision"]=False
-        wake.wait(300)
+        signalled=wake.wait(300)
         with lock:
             job["approval"]=None
-            decision=job["decision"]
+            decision=signalled and job["decision"]
         if job["cancel"].is_set(): raise InterruptedError()
         return decision
     try:
         if body.mode == "proposal":
             from proposal_engine import propose
             propose(Path(body.path),body.task,approve,emit)
+        elif body.mode == "chat":
+            from model_gateway import infer
+            result=infer("chat",{"task":body.task,"contract":"Return {answer: string}"},approve)
+            if result is not None: emit(json.dumps(result,ensure_ascii=False))
         else:
-            run_team(Path(body.path),body.task,list(ROLES),approve,emit)
+            from team_engine import run_team, ROLES
+            roles={"architecture":["architect"],"audit":["architect","backend","qa"],"security":["security"],"team":list(ROLES)}[body.mode]
+            run_team(Path(body.path),body.task,roles,approve,emit)
         with lock: job["status"]="finished"
     except Exception as exc:
         with lock:
@@ -270,5 +234,7 @@ if (BASE/"studio-ui"/"dist"/"assets").is_dir():
     app.mount("/assets",StaticFiles(directory=BASE/"studio-ui"/"dist"/"assets"),name="assets")
 
 if __name__=="__main__":
+    with db() as c:
+        c.execute("UPDATE history SET status=\x27interrupted\x27 WHERE status IN (\x27queued\x27,\x27running\x27)")
     print("Open http://127.0.0.1:8765 and paste this session token into Studio:",TOKEN,flush=True)
     uvicorn.run(app,host="127.0.0.1",port=8765,access_log=False)
