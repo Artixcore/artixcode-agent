@@ -8,7 +8,7 @@ from artixcode_agent import safe, SECRET
 def run(args, cwd, timeout=120):
     return subprocess.check_output(args,cwd=cwd,stderr=subprocess.STDOUT,encoding="utf-8",errors="replace",timeout=timeout)
 
-def qualify(root, edits, image, approve, emit):
+def qualify(root, edits, image, approve, emit, expected_base=None):
     root=Path(root).resolve()
     if not re.fullmatch(r"python@sha256:[a-f0-9]{64}",image):
         raise ValueError("Use a locally available digest-pinned Python image")
@@ -16,6 +16,7 @@ def qualify(root, edits, image, approve, emit):
         return run(["git","-c","core.hooksPath="+os.devnull,*args],cwd)
     if git("status","--porcelain").strip(): raise ValueError("Clean repository required")
     base=git("rev-parse","HEAD").strip()
+    if expected_base is not None and base != expected_base: raise ValueError("Proposal base changed")
     if not isinstance(edits,list) or not 1<=len(edits)<=3: raise ValueError("Invalid edits")
     seen=set()
     for e in edits:
