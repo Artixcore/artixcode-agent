@@ -14,6 +14,8 @@ TOKEN = secrets.token_urlsafe(32)
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 from provider_settings import install
 install(app)
+from universal_gateway import install as install_discovery
+install_discovery(app)
 jobs = {}
 lock = threading.Lock()
 
