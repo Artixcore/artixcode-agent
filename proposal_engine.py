@@ -4,7 +4,7 @@ from pathlib import Path
 from artixcode_agent import safe, SECRET, shortlist
 from model_gateway import infer
 
-def propose(root, task, approve, emit):
+def propose(root, task, approve, emit, for_execution=False):
     root=Path(root).resolve()
     def git(*args):
         return subprocess.check_output(["git","-C",str(root),*args],encoding="utf-8",timeout=15)
@@ -45,3 +45,5 @@ def propose(root, task, approve, emit):
             raise ValueError("Source changed")
         emit("".join(difflib.unified_diff(source[name].splitlines(True),edit["content"].splitlines(True),fromfile="a/"+name,tofile="b/"+name)))
     emit("Preview only. No files written, tests run, or commits created.")
+    if for_execution:
+        return {"base":base,"edits":edits}
