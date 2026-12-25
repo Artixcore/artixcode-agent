@@ -1,0 +1,140 @@
+"""Local-only control plane. No shell or repository write endpoints."""
+import os, sys, secrets, sqlite3, subprocess, threading, queue, uuid
+from pathlib import Path
+from fastapi import FastAPI, Request, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+import uvicorn
+
+BASE = Path(__file__).resolve().parent
+STATE = Path.home()/".artixcode"
+STATE.mkdir(exist_ok=True)
+TOKEN = secrets.token_urlsafe(32)
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+jobs = {}
+lock = threading.Lock()
+
+def db():
+    c = sqlite3.connect(STATE/"studio.sqlite3")
+    c.execute("CREATE TABLE IF NOT EXISTS repos(path TEXT PRIMARY KEY)")
+    return c
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    if request.headers.get("host") != "127.0.0.1:8765":
+        return __import__("fastapi").responses.JSONResponse({"detail":"Invalid host"},status_code=403)
+    if request.url.path.startswith("/api/") and (request.headers.get("x-studio-token") != TOKEN or request.headers.get("origin") not in (None,"http://127.0.0.1:8765")):
+        return __import__("fastapi").responses.JSONResponse({"detail":"Forbidden"},status_code=403)
+    return await call_next(request)
+
+@app.get("/")
+def home():
+    return FileResponse(BASE/"studio-ui"/"dist"/"index.html")
+
+class Repo(BaseModel):
+    path: str = Field(max_length=4096)
+class Task(Repo):
+    task: str = Field(min_length=1,max_length=8000)
+    mode: str = "architecture"
+class Reply(BaseModel):
+    value: str = Field(max_length=8000)
+
+@app.get("/api/state")
+def state():
+    with db() as c:
+        repos = [r[0] for r in c.execute("SELECT path FROM repos")]
+    usage = []
+    if (STATE/"state.sqlite3").exists():
+        with sqlite3.connect(STATE/"state.sqlite3") as c:
+            if c.execute("SELECT 1 FROM sqlite_master WHERE name='usage'").fetchone():
+                usage = c.execute("SELECT day,SUM(amount) FROM usage GROUP BY day ORDER BY day DESC LIMIT 31").fetchall()
+    with lock:
+        return {"repos":repos,"jobs":[{"id":k,"status":v["status"],"log":v["log"][-30000:]} for k,v in jobs.items()],"usage":usage}
+
+@app.post("/api/repos")
+def register(body: Repo):
+    p = Path(body.path).expanduser().resolve()
+    try:
+        root = subprocess.check_output(["git","-C",str(p),"rev-parse","--show-toplevel"],text=True,timeout=10,stderr=subprocess.DEVNULL).strip()
+    except (OSError,subprocess.SubprocessError):
+        raise HTTPException(400,"Not a Git repository")
+    with db() as c:
+        c.execute("INSERT OR IGNORE INTO repos VALUES (?)",(root,))
+    return {"path":root}
+
+def worker(job, body):
+    try:
+        p = subprocess.Popen([sys.executable,"-u",str(BASE/"artixcode_agent.py")],cwd=BASE,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,encoding="utf-8",errors="replace",bufsize=1,env={**os.environ,"PYTHONIOENCODING":"utf-8"})
+        with lock:
+            job["process"]=p
+        # Only fixed initial answers; all disclosure and budget approvals are manual.
+        p.stdin.write(body.path+"\n"+body.task.replace("\r"," ").replace("\n"," ")+"\n")
+        p.stdin.flush()
+        while True:
+            ch=p.stdout.read(1)
+            if not ch: break
+            with lock:
+                job["log"]=(job["log"]+ch)[-30000:]
+        code=p.wait()
+        with lock: job["status"]="finished" if code==0 else "failed"
+    except Exception:
+        with lock: job["status"]="failed"
+
+@app.post("/api/tasks")
+def start(body: Task):
+    if body.mode not in ("architecture","audit","security","chat"):
+        raise HTTPException(400,"Read-only modes only")
+    if any(x in body.path for x in "\r\n"):
+        raise HTTPException(400,"Invalid path")
+    with db() as c:
+        if not c.execute("SELECT 1 FROM repos WHERE path=?",(body.path,)).fetchone():
+            raise HTTPException(400,"Register repository first")
+    with lock:
+        if any(j["status"]=="running" for j in jobs.values()):
+            raise HTTPException(409,"One active task allowed")
+        key=uuid.uuid4().hex
+        job={"status":"running","log":"","mode":body.mode,"process":None,"answered":set()}
+        jobs[key]=job
+    threading.Thread(target=worker,args=(job,body),daemon=True).start()
+    return {"id":key}
+
+@app.post("/api/tasks/{key}/reply")
+def reply(key: str, body: Reply):
+    with lock:
+        j=jobs.get(key)
+        if not j or j["status"]!="running" or not j["process"]:
+            raise HTTPException(409,"No active process")
+        log=j["log"]
+        # Only respond to known read-only CLI prompts. Never accept arbitrary stdin.
+        prompts=["Allow selected source disclosure to Cloudflare and up to 12 API requests? [type YES]: ","Send selected source files for read-only analysis? [type YES]: ","Inspect another batch? [type YES]: "]
+        tail=log.splitlines()[-1] if log.splitlines() else ""
+        if tail.startswith("Allow estimated gross budget ") and tail.endswith(" [type YES]: "):
+            value="YES" if body.value=="YES" else "NO"
+        elif tail.endswith("Mode [auto/chat/audit/architecture/security/develop/fix/test/refactor]: "):
+            value=j["mode"]
+        elif any(tail.endswith(x) for x in prompts):
+            value="YES" if body.value=="YES" else "NO"
+        else:
+            raise HTTPException(409,"No recognized approval prompt")
+        marker=(len(log),tail)
+        if marker in j["answered"]: raise HTTPException(409,"Already answered")
+        j["answered"].add(marker)
+        j["process"].stdin.write(value+"\n")
+        j["process"].stdin.flush()
+    return {"ok":True}
+
+@app.post("/api/tasks/{key}/stop")
+def stop(key: str):
+    with lock:
+        j=jobs.get(key)
+        if not j or not j["process"] or j["status"]!="running": raise HTTPException(409,"Not running")
+        j["process"].terminate()
+    return {"ok":True}
+
+if (BASE/"studio-ui"/"dist"/"assets").is_dir():
+    app.mount("/assets",StaticFiles(directory=BASE/"studio-ui"/"dist"/"assets"),name="assets")
+
+if __name__=="__main__":
+    print("Open http://127.0.0.1:8765 and paste this session token into Studio:",TOKEN,flush=True)
+    uvicorn.run(app,host="127.0.0.1",port=8765,access_log=False)
