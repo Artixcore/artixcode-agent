@@ -5,7 +5,7 @@ import requests
 from universal_gateway import connection
 from artixcode_agent import reserve, STATE, SECRET
 
-def infer(provider, model, messages, pricing, approve, daily=500000, monthly=5000000):
+def infer(provider, model, messages, pricing, approve, daily=500000, monthly=5000000, on_delta=None):
     # Pricing is operator-supplied microUSD per token, not live provider pricing.
     if not 0<daily<=500000 or not 0<monthly<=15000000:
         raise ValueError("Invalid budget")
@@ -36,9 +36,36 @@ def infer(provider, model, messages, pricing, approve, daily=500000, monthly=500
         if not re.fullmatch(r"@cf/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",model): raise ValueError("Invalid model path")
         url=base+"/run/"+model
         body.pop("model")
-    with requests.post(url,headers=headers,json=body,timeout=120,allow_redirects=False) as r:
+    streaming=on_delta is not None and provider=="openai"
+    if streaming:
+        body.update(stream=True,stream_options={"include_usage":True})
+    with requests.post(url,headers=headers,json=body,timeout=120,allow_redirects=False,**({"stream":True} if streaming else {})) as r:
         if r.status_code!=200: raise ValueError("Provider inference failed")
-        data=r.json()
+        if streaming:
+            chunks=[]
+            usage={}
+            done=False
+            size=0
+            for line in r.iter_lines():
+                if not line.startswith(b"data:"): continue
+                raw=line[5:].strip()
+                if raw==b"[DONE]":
+                    done=True
+                    break
+                event=json.loads(raw)
+                if event.get("error"): raise ValueError("Provider stream error")
+                if event.get("usage"): usage=event["usage"]
+                for choice in event.get("choices",[]):
+                    delta=choice.get("delta",{}).get("content")
+                    if isinstance(delta,str):
+                        size+=len(delta)
+                        if size>30000: raise ValueError("Response limit")
+                        chunks.append(delta)
+                        on_delta(delta)
+            if not done: raise ValueError("Incomplete provider stream")
+            data={"choices":[{"message":{"content":"".join(chunks)}}],"usage":usage}
+        else:
+            data=r.json()
     if provider=="anthropic":
         answer="".join(x.get("text","") for x in data["content"] if x.get("type")=="text")
         usage=data.get("usage",{})
