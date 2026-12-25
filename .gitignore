@@ -9,3 +9,4 @@ __pycache__/
 logs/
 workspaces/
 artixcoder/
+studio-ui/node_modules/
