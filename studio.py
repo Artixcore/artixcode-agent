@@ -50,6 +50,7 @@ class Repo(BaseModel):
 class Task(Repo):
     task: str = Field(min_length=1,max_length=8000)
     mode: str = "architecture"
+    image: str = Field(default="",max_length=100)
 class Reply(BaseModel):
     approval_id: str = ""
     value: str = Field(max_length=8000)
@@ -86,8 +87,8 @@ def worker(job, body, key):
 
 @app.post("/api/tasks")
 def start(body: Task):
-    if body.mode not in ("architecture","audit","security","chat","team","proposal"):
-        raise HTTPException(400,"Read-only modes only")
+    if body.mode not in ("architecture","audit","security","chat","team","proposal","develop"):
+        raise HTTPException(400,"Unsupported mode")
     if any(x in body.path for x in "\r\n"):
         raise HTTPException(400,"Invalid path")
     with db() as c:
@@ -162,7 +163,10 @@ def team_worker(job,body,key):
         if job["cancel"].is_set(): raise InterruptedError()
         return decision
     try:
-        if body.mode == "proposal":
+        if body.mode == "develop":
+            from development_engine import develop
+            develop(Path(body.path),body.task,body.image,approve,emit)
+        elif body.mode == "proposal":
             from proposal_engine import propose
             propose(Path(body.path),body.task,approve,emit)
         elif body.mode == "chat":
