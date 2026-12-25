@@ -1,5 +1,6 @@
 """Explicit priced inference for configured providers. No implicit retries/fallback."""
 import json, math, sqlite3, datetime
+from contextlib import closing
 import requests
 from universal_gateway import connection
 from artixcode_agent import reserve, STATE, SECRET
@@ -53,7 +54,7 @@ def infer(provider, model, messages, pricing, approve, daily=500000, monthly=500
     def count(v): return v if type(v) is int and v>=0 else None
     input_tokens,output_tokens=count(input_tokens),count(output_tokens)
     STATE.mkdir(exist_ok=True)
-    with sqlite3.connect(STATE/"provider_usage.sqlite3") as db:
+    with closing(sqlite3.connect(STATE/"provider_usage.sqlite3")) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS usage(at TEXT,provider TEXT,model TEXT,input_tokens INTEGER,output_tokens INTEGER,reserved INTEGER)")
         db.execute("INSERT INTO usage VALUES (?,?,?,?,?,?)",(datetime.datetime.now(datetime.timezone.utc).isoformat(),provider,model,input_tokens,output_tokens,amount))
     return {"answer":answer,"input_tokens":input_tokens,"output_tokens":output_tokens,"reserved_microUSD":amount}
