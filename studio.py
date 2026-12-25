@@ -1,5 +1,5 @@
 """Local-only control plane. No shell or repository write endpoints."""
-import os, sys, secrets, sqlite3, subprocess, threading, queue, uuid
+import os, sys, secrets, sqlite3, subprocess, threading, queue, uuid, json, datetime
 from pathlib import Path
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import FileResponse
@@ -18,6 +18,7 @@ lock = threading.Lock()
 def db():
     c = sqlite3.connect(STATE/"studio.sqlite3")
     c.execute("CREATE TABLE IF NOT EXISTS repos(path TEXT PRIMARY KEY)")
+    c.execute("CREATE TABLE IF NOT EXISTS history(id TEXT PRIMARY KEY, path TEXT, task TEXT, mode TEXT, status TEXT, log TEXT)")
     return c
 
 @app.middleware("http")
@@ -49,8 +50,10 @@ def state():
         with sqlite3.connect(STATE/"state.sqlite3") as c:
             if c.execute("SELECT 1 FROM sqlite_master WHERE name='usage'").fetchone():
                 usage = c.execute("SELECT day,SUM(amount) FROM usage GROUP BY day ORDER BY day DESC LIMIT 31").fetchall()
+    with db() as c:
+        history = [{"id":r[0],"path":r[1],"task":r[2],"mode":r[3],"status":r[4],"log":r[5]} for r in c.execute("SELECT * FROM history ORDER BY rowid DESC LIMIT 50")]
     with lock:
-        return {"repos":repos,"jobs":[{"id":k,"status":v["status"],"log":v["log"][-30000:]} for k,v in jobs.items()],"usage":usage}
+        return {"history":history,"repos":repos,"jobs":[{"id":k,"status":v["status"],"log":v["log"][-30000:]} for k,v in jobs.items()],"usage":usage}
 
 @app.post("/api/repos")
 def register(body: Repo):
@@ -63,7 +66,7 @@ def register(body: Repo):
         c.execute("INSERT OR IGNORE INTO repos VALUES (?)",(root,))
     return {"path":root}
 
-def worker(job, body):
+def worker(job, body, key):
     try:
         p = subprocess.Popen([sys.executable,"-u",str(BASE/"artixcode_agent.py")],cwd=BASE,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,encoding="utf-8",errors="replace",bufsize=1,env={**os.environ,"PYTHONIOENCODING":"utf-8"})
         with lock:
@@ -76,10 +79,16 @@ def worker(job, body):
             if not ch: break
             with lock:
                 job["log"]=(job["log"]+ch)[-30000:]
+                job["prompt_seq"]=job.get("prompt_seq",0)+1
         code=p.wait()
         with lock: job["status"]="finished" if code==0 else "failed"
     except Exception:
         with lock: job["status"]="failed"
+    finally:
+        with lock:
+            status, log = job["status"], job["log"]
+        with db() as c:
+            c.execute("UPDATE history SET status=?,log=? WHERE id=?",(status,log,key))
 
 @app.post("/api/tasks")
 def start(body: Task):
@@ -96,7 +105,9 @@ def start(body: Task):
         key=uuid.uuid4().hex
         job={"status":"running","log":"","mode":body.mode,"process":None,"answered":set()}
         jobs[key]=job
-    threading.Thread(target=worker,args=(job,body),daemon=True).start()
+    with db() as c:
+        c.execute("INSERT INTO history VALUES (?,?,?,?,?,?)",(key,body.path,body.task,body.mode,"running",""))
+    threading.Thread(target=worker,args=(job,body,key),daemon=True).start()
     return {"id":key}
 
 @app.post("/api/tasks/{key}/reply")
@@ -117,7 +128,7 @@ def reply(key: str, body: Reply):
             value="YES" if body.value=="YES" else "NO"
         else:
             raise HTTPException(409,"No recognized approval prompt")
-        marker=(len(log),tail)
+        marker=(j.get("prompt_seq",0),tail)
         if marker in j["answered"]: raise HTTPException(409,"Already answered")
         j["answered"].add(marker)
         j["process"].stdin.write(value+"\n")
@@ -131,6 +142,52 @@ def stop(key: str):
         if not j or not j["process"] or j["status"]!="running": raise HTTPException(409,"Not running")
         j["process"].terminate()
     return {"ok":True}
+
+class Browse(Repo):
+    file: str = Field(default="",max_length=4096)
+
+def registered(path):
+    with db() as c:
+        if not c.execute("SELECT 1 FROM repos WHERE path=?",(path,)).fetchone():
+            raise HTTPException(400,"Register repository first")
+    return Path(path).resolve()
+
+@app.post("/api/tree")
+def tree(body: Repo):
+    from artixcode_agent import safe, SECRET
+    root = registered(body.path)
+    names = subprocess.check_output(["git","-C",str(root),"ls-files","-z"],encoding="utf-8",timeout=15).split("\0")
+    visible=[]
+    for name in names:
+        try:
+            p=safe(root,name)
+            if p.is_file() and p.stat().st_size<=12000 and not SECRET.search(p.read_text(encoding="utf-8")):
+                visible.append(name)
+        except (ValueError,OSError):
+            continue
+    return {"files":visible[:5000]}
+
+@app.post("/api/file")
+def file(body: Browse):
+    from artixcode_agent import safe, SECRET
+    root=registered(body.path)
+    try:
+        p=safe(root,body.file)
+        subprocess.check_call(["git","-C",str(root),"ls-files","--error-unmatch","--",body.file],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10)
+        if not p.is_file() or p.stat().st_size>12000:
+            raise ValueError()
+        content=p.read_text(encoding="utf-8")
+        if SECRET.search(content): raise ValueError()
+    except (ValueError,OSError,subprocess.SubprocessError):
+        raise HTTPException(400,"File unavailable or blocked")
+    return {"content":content}
+
+@app.post("/api/git")
+def git_status(body: Repo):
+    root=registered(body.path)
+    def run(*args):
+        return subprocess.check_output(["git","-C",str(root),*args],encoding="utf-8",errors="replace",timeout=15)[:30000]
+    return {"branch":run("branch","--show-current"),"status":run("status","--short"),"branches":run("branch","--list","artixcode/*"),"diff":run("diff","--no-ext-diff","--no-textconv","--stat")}
 
 if (BASE/"studio-ui"/"dist"/"assets").is_dir():
     app.mount("/assets",StaticFiles(directory=BASE/"studio-ui"/"dist"/"assets"),name="assets")
