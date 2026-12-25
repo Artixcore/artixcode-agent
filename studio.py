@@ -12,6 +12,8 @@ STATE = Path.home()/".artixcode"
 STATE.mkdir(exist_ok=True)
 TOKEN = secrets.token_urlsafe(32)
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+from provider_settings import install
+install(app)
 jobs = {}
 lock = threading.Lock()
 
