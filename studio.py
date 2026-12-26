@@ -23,6 +23,8 @@ from github_connection import install as install_github
 install_github(app)
 jobs = {}
 lock = threading.Lock()
+from office_events import OfficeJournal
+office_journal = OfficeJournal()
 
 def db():
     c = sqlite3.connect(STATE/"studio.sqlite3")
@@ -86,7 +88,7 @@ def state():
     with closing(db()) as c, c:
         history = [{"id":r[0],"path":r[1],"task":VAULT.open(r[2],"history.task"),"mode":r[3],"status":r[4],"log":VAULT.open(r[5],"history.log")} for r in c.execute("SELECT * FROM history ORDER BY rowid DESC LIMIT 50")]
     with lock:
-        return {"history":history,"repos":repos,"jobs":[{"id":k,"status":v["status"],"approval":v.get("approval"),"mode":v["mode"],"role":v.get("role"),"log":v["log"][-30000:]} for k,v in jobs.items()],"usage":usage}
+        return {"history":history,"repos":repos,"jobs":[{"id":k,"status":v["status"],"approval":v.get("approval"),"mode":v["mode"],"role":v.get("role"),"log":v["log"][-30000:]} for k,v in jobs.items()],"usage":usage,"office":office_journal.snapshot()}
 
 @app.post("/api/repos")
 def register(body: Repo):
@@ -127,9 +129,10 @@ def start(body: Task):
         key=uuid.uuid4().hex
         job={"status":"queued","log":"","mode":body.mode,"process":None,"answered":set(),"cancel":threading.Event(),"approval":None}
         job["conversation"]=body.conversation
+        with closing(db()) as c, c:
+            c.execute("INSERT INTO history VALUES (?,?,?,?,?,?)",(key,body.path,VAULT.seal(body.task,"history.task"),body.mode,"queued",VAULT.seal("","history.log")))
         jobs[key]=job
-    with closing(db()) as c, c:
-        c.execute("INSERT INTO history VALUES (?,?,?,?,?,?)",(key,body.path,VAULT.seal(body.task,"history.task"),body.mode,"queued",VAULT.seal("","history.log")))
+        office_journal.record(key,job,"queued")
     threading.Thread(target=queued_worker,args=(job,body,key),daemon=True).start()
     return {"id":key}
 
@@ -137,10 +140,11 @@ def start(body: Task):
 def reply(key: str, body: Reply):
     with lock:
         j=jobs.get(key)
-        if j and j["status"]=="running" and j.get("approval"):
+        if j and j["status"]=="running" and j.get("approval") and not j["cancel"].is_set():
             if body.approval_id != j["approval"]["id"]:
                 raise HTTPException(409,"Stale approval")
             j["decision"]=body.value=="YES"
+            office_journal.record(key,j,"approval_granted" if j["decision"] else "approval_declined")
             j["approval"]=None
             j["wake"].set()
             return {"ok":True}
@@ -152,7 +156,9 @@ def stop(key: str):
     with lock:
         j=jobs.get(key)
         if not j or j["status"] not in ("running","queued"): raise HTTPException(409,"Not running")
-        j["cancel"].set()
+        if not j["cancel"].is_set():
+            j["cancel"].set()
+            office_journal.record(key,j,"stop_requested")
         if j.get("wake"): j["wake"].set()
         if j["process"]: j["process"].terminate()
     return {"ok":True}
@@ -164,18 +170,30 @@ def queued_worker(job,body,key):
         with lock:
             cancelled=job["cancel"].is_set()
             job["status"]="cancelled" if cancelled else "running"
+            if not cancelled: office_journal.record(key,job,"started")
         if not cancelled:
             worker(job,body,key)
         with lock:
             if job["cancel"].is_set(): job["status"]="cancelled"
             status,log=job["status"],job["log"]
+            office_journal.record(key,job,status)
         with closing(db()) as c, c:
             c.execute("UPDATE history SET status=?,log=? WHERE id=?",(status,VAULT.seal(log,"history.log"),key))
 
 def team_worker(job,body,key):
     def activity(role):
-        with lock: job["role"]=role
-    activity("executive")
+        with lock:
+            previous=job.get("role")
+            if previous == role: return
+            job["role"]=role
+            office_journal.record(key,job,"handoff" if previous else "assigned",previous)
+    # Report the actual workflow owner, not an invented specialist.
+    if body.mode in ("develop","proposal"):
+        activity("delivery")
+    elif body.mode == "chat":
+        activity(body.agent if body.conversation else "chat")
+    else:
+        activity("executive")
     def emit(message):
         with lock:
             job["log"]=(job["log"]+str(message)+"\n")[-30000:]
@@ -184,11 +202,15 @@ def team_worker(job,body,key):
         if job["cancel"].is_set(): raise InterruptedError()
         wake=threading.Event()
         with lock:
+            if job["cancel"].is_set(): raise InterruptedError()
             job["wake"]=wake
             job["approval"]={"id":uuid.uuid4().hex,"prompt":prompt}
             job["decision"]=False
+            office_journal.record(key,job,"approval_requested")
         signalled=wake.wait(300)
         with lock:
+            if job.get("approval"):
+                office_journal.record(key,job,"approval_cancelled" if job["cancel"].is_set() else "approval_timed_out")
             job["approval"]=None
             decision=signalled and job["decision"]
         if job["cancel"].is_set(): raise InterruptedError()
@@ -203,7 +225,6 @@ def team_worker(job,body,key):
         elif body.mode == "chat" and body.conversation:
             from model_gateway import infer
             from artixcode_agent import SECRET
-            activity(body.agent)
             if SECRET.search(body.task): raise ValueError("Secret filter")
             with closing(db()) as c:
                 previous=c.execute("SELECT role,content FROM messages WHERE conversation=? ORDER BY id DESC LIMIT 12",(body.conversation,)).fetchall()[::-1]
