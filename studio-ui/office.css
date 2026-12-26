@@ -79,3 +79,63 @@
 .room-chat .room-equipment{position:absolute;left:42%;width:16%;top:48%;height:26%;background:#a7b7ad;border-radius:50%;box-shadow:0 4px 0 #465d55}
 .room-selected .room-glass{border-color:var(--room-accent)}
 @media(max-width:1100px){.minimal-shell.inspector-hidden .icon-rail{grid-row:1}}
+
+/* V05.0B: luminous campus, semantic workstation controls and real handoff paths. */
+.office-world{background:radial-gradient(ellipse at 50% 42%,#264c494f,transparent 60%),linear-gradient(145deg,#12292c,#0b191e 85%);padding-top:17px}
+.campus-grid{background:radial-gradient(ellipse at 50% 50%,#29504f33,transparent 60%),repeating-linear-gradient(90deg,transparent 0 calc(33.333% - 12px),#567a7155 calc(33.333% - 12px) calc(33.333% + 12px),transparent calc(33.333% + 12px) 33.333%),repeating-linear-gradient(0deg,transparent 0 calc(33.333% - 9px),#54736d55 calc(33.333% - 9px) calc(33.333% + 9px),transparent calc(33.333% + 9px) 33.333%);border-radius:28px}
+.campus-light{position:absolute;inset:0;pointer-events:none;z-index:-1;border-radius:28px;box-shadow:inset 0 0 36px #080f12;background:repeating-linear-gradient(0deg,transparent 0 29px,#5f9a8f12 30px 31px),repeating-linear-gradient(90deg,transparent 0 29px,#5f9a8f12 30px 31px)}
+.virtual-office .office-room{border-top-color:#819e9a9c;background:linear-gradient(158deg,#314e54,#162a30 62%,#0f2025);box-shadow:0 8px 0 #0a171a,0 13px 14px #0007,inset 0 1px 0 #a4d8ca26}
+.virtual-office .room-heading{display:grid;gap:4px;justify-items:start;padding:0;margin:0;width:100%;border:0;border-radius:4px;background:transparent;text-align:left}
+.virtual-office .room-heading:hover:not(:disabled){background:transparent;color:white}
+.virtual-office .room-selected{border-color:var(--room-accent)}
+.room-active .room-glass{border-color:#7be5bd8a;box-shadow:inset 0 5px 14px #6af6c626}
+.room-waiting .room-glass{border-color:#f4c66a9c}
+.room-lightbar{position:absolute;left:12%;right:12%;top:11%;height:2px;border-radius:100%;background:var(--room-accent);opacity:.32;box-shadow:0 0 8px var(--room-accent)}
+.room-active .room-lightbar,.room-waiting .room-lightbar{opacity:.83}
+.virtual-office .workstation-control{padding:0;margin:0;min-width:0;border:0;border-radius:5px;position:absolute;width:36%;height:28%;background:linear-gradient(164deg,#c4d4d6,#74898e);box-shadow:0 5px 0 #33494d,0 12px 0 -4px #8b9fa1;z-index:3}
+.virtual-office .room-executive .workstation-control{width:26%}
+.virtual-office .room-chat .workstation-control{width:32%;height:35%;border-radius:40%;background:linear-gradient(160deg,#b4a9a2,#746b66)}
+.virtual-office .workstation-control:hover:not(:disabled){background:#b1d1d0;outline:1px solid #baffdd;box-shadow:0 5px 0 #33494d,0 0 14px var(--room-accent)}
+.workstation-control:focus-visible{outline-offset:5px!important}
+.office-screen:after{content:"";position:absolute;inset:17% 12%;background:repeating-linear-gradient(0deg,transparent 0 3px,#d8f6f358 4px 5px);opacity:.5}
+.desk-light{position:absolute;right:5%;top:20%;width:4px;height:4px;border-radius:50%;background:#64787c}
+.desk-light[data-active=true]{background:#78ffbb;box-shadow:0 0 7px #78ffbb}
+.core-neurons{position:absolute;inset:2%;border-radius:50%;background:radial-gradient(circle at 33% 14%,#b5ffdc 0 1px,transparent 2px),radial-gradient(circle at 82% 41%,#a4ebfc 0 1px,transparent 2px),radial-gradient(circle at 70% 84%,#b5ffdc 0 1px,transparent 2px),radial-gradient(circle at 16% 64%,#a4ebfc 0 1px,transparent 2px)}
+.room-active .core-neurons{opacity:1}.room-executive:not(.room-active) .core-neurons{opacity:.3}
+.garden-tree{position:absolute;width:16%;height:26%;border-radius:50%;background:radial-gradient(ellipse at 34% 30%,#79b86b,#315b3d 65%,#183b2b);box-shadow:0 6px 0 #142f2a,0 8px 8px #0007}.garden-tree.one{left:10%;top:12%}.garden-tree.two{right:10%;bottom:14%}
+.office-controls{display:grid;gap:2px}.office-controls label{display:flex;align-items:center;gap:6px;color:#c0d2d2;font-size:11px}
+.virtual-office select{width:auto;min-width:0;margin:0;padding:6px 8px;border:1px solid #456168;border-radius:6px;background:#17272d;color:#edf8f7;font:inherit;font-size:12px}
+.office-controls small{text-align:right}
+.office-pathways{position:absolute;inset:0;width:100%;height:100%;z-index:6;pointer-events:none;overflow:visible}
+.path-trace{fill:none;stroke:#a2ffe4;stroke-width:2;stroke-opacity:.85}
+.path-pulse{fill:none;stroke:#e4fff4;stroke-width:3;stroke-linecap:round;stroke-dasharray:12 88;stroke-dashoffset:100;animation:handoff-travel 1.45s ease-out both}
+@keyframes handoff-travel{0%{stroke-dashoffset:100;opacity:.8}100%{stroke-dashoffset:0;opacity:0}}
+.graphics-high .path-pulse{filter:drop-shadow(0 0 6px #76ffe2);stroke-width:4}
+.graphics-high .room-active .room-lightbar{box-shadow:0 0 15px var(--room-accent)}
+.graphics-low .room-active .room-base,.graphics-low .room-active .core-ring{animation:none!important}
+.graphics-low .campus-light,.graphics-low .room-lightbar,.graphics-low .core-neurons{display:none}
+.graphics-low .office-room,.graphics-low .core-platform,.graphics-low .room-glass,.graphics-low .room-base,.graphics-low .office-screen,.graphics-low .garden-tree{box-shadow:none}
+.graphics-low .office-room{transition:none}
+.office-details{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);background:#101e24;border-top:1px solid #2a4144}
+.office-details .office-inspect{border-top:0;min-width:0}
+.department-monitor{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:10px 0}
+.department-monitor>div{background:#13272d;border:1px solid #30474c;border-radius:8px;padding:7px 10px;display:grid;gap:2px}
+.department-monitor strong{color:#e3f4ed;font-size:18px;font-variant-numeric:tabular-nums}
+.office-timeline{min-width:0;padding:15px 18px;border-left:1px solid #2a4144}
+.office-timeline-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.office-timeline h2{margin:0;color:#f0f8f6;font-size:17px}
+.office-timeline p{color:#b6caca}
+.office-timeline ol{max-height:215px;overflow:auto;list-style:none;margin:10px 0 0;padding:0 4px 0 0;scrollbar-color:#57716d #14272c}
+.office-timeline li{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:8px;align-items:start;padding:8px 0;border-bottom:1px solid #2b4147;font-size:12px}
+.office-timeline li div{display:grid;gap:2px;overflow-wrap:anywhere}
+.office-timeline time{font-size:10px;color:#a3bcbf;font-variant-numeric:tabular-nums;white-space:nowrap}
+.event-dot{width:7px;height:7px;border-radius:50%;background:#85979a;margin-top:4px}
+.event-handoff .event-dot,.event-assigned .event-dot,.event-approval_granted .event-dot{background:#72e8ba}
+.event-approval_requested .event-dot,.event-stop_requested .event-dot{background:#eac179}
+.event-failed .event-dot,.event-approval_declined .event-dot,.event-cancelled .event-dot{background:#eb9290}
+@container(max-width:900px){.office-controls{order:2}.office-top{flex-wrap:wrap}.office-stats{margin-left:auto}}
+@container(max-width:700px){.office-details{grid-template-columns:minmax(0,1fr)}.office-timeline{border-left:0;border-top:1px solid #2a4144;padding:12px}.office-controls{order:0}.office-stats{margin:0}.office-controls small{text-align:left}.office-timeline ol{max-height:240px}.department-monitor>div{padding:6px}.virtual-office .room-heading{min-height:34px}.office-inspect-title{flex-wrap:wrap}}
+@media(prefers-reduced-motion:reduce){.virtual-office .path-pulse{display:none}.virtual-office *{animation:none!important;transition:none!important}}
+.office-hidden *{animation-play-state:paused!important}
+/* Prevent intrinsic aspect-ratio sizing from overflowing narrow grid tracks. */
+@container(max-width:700px){.virtual-office .office-room{width:100%;max-width:100%;aspect-ratio:auto;min-height:128px}.room-executive{min-height:148px!important}.room-interior{min-width:0}}
