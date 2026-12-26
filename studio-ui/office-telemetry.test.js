@@ -42,3 +42,47 @@ test('role transition moves the assignment, terminal state clears it', () => {
   job.status='finished';
   assert.equal(officeSnapshot([job],true).running.length,0);
 });
+
+import { visibleEvents, departmentEvents, advanceCursor, resolveQuality } from './office-telemetry.js';
+const handoff = (seq,from_role='executive',role='backend')=>({seq,from_role,role,kind:'handoff',job:'test',mode:'team'});
+test('server journal seeds without replay and emits only new real handoffs',()=>{
+  const initial={stream:'one',latest:2,events:[handoff(2)]};
+  const a=advanceCursor(null,initial,true);
+  assert.deepEqual(a.handoffs,[]);
+  const b=advanceCursor(a.cursor,{stream:'one',latest:5,events:[handoff(2),handoff(3),{seq:4,kind:'approval_requested',role:'backend'},handoff(5,'backend','executive')]},true);
+  assert.deepEqual(b.handoffs.map(e=>e.seq),[3,5]);
+  const stale=advanceCursor(b.cursor,initial,true);
+  assert.deepEqual(stale.cursor,b.cursor);
+  assert.deepEqual(stale.handoffs,[]);
+  assert.deepEqual(advanceCursor(stale.cursor,{stream:'one',latest:5,events:[handoff(5)]},true).handoffs,[]);
+});
+test('disconnect and restart never replay historical events',()=>{
+  const j={stream:'one',latest:2,events:[handoff(2)]};
+  const a=advanceCursor(null,j,true);
+  const b=advanceCursor(a.cursor,j,false);
+  assert.equal(b.cursor,null);
+  assert.deepEqual(advanceCursor(b.cursor,j,true).handoffs,[]);
+  assert.deepEqual(advanceCursor(a.cursor,{stream:'two',latest:7,events:[handoff(7)]},true).handoffs,[]);
+  assert.deepEqual(visibleEvents(j,false),[]);
+});
+test('unknown roles, identical owners and non-handoffs cannot animate',()=>{
+  const a=advanceCursor({stream:'one',latest:0},{stream:'one',latest:5,events:[handoff(1,'unknown'),handoff(2,'backend','backend'),{seq:3,kind:'queued'},handoff(4),handoff(5)]},true);
+  assert.deepEqual(a.handoffs.map(e=>e.seq),[4,5]);
+});
+test('department event history includes transfers to and from a role',()=>{
+  assert.deepEqual(departmentEvents([handoff(1),handoff(2,'backend','qa'),handoff(3,'qa','security')],'backend').map(e=>e.seq),[1,2]);
+});
+test('quality selection honors motion, explicit quality, hardware and measured slowness',()=>{
+  assert.equal(resolveQuality('high',{reduced:true}),'low');
+  assert.equal(resolveQuality('high',{cores:2}),'high');
+  assert.equal(resolveQuality('auto',{cores:4}),'low');
+  assert.equal(resolveQuality('auto',{slow:true}),'low');
+  assert.equal(resolveQuality('auto',{width:390}),'low');
+  assert.equal(resolveQuality('auto',{cores:8,memory:16}),'balanced');
+});
+test('handoff burst is bounded and unsupported event kinds are excluded',()=>{
+  const events=Array.from({length:10},(_,i)=>handoff(i+1));events.push({seq:11,kind:'other'});
+  assert.equal(visibleEvents({events},true).length,10);
+  const result=advanceCursor({stream:'one',latest:0},{stream:'one',latest:11,events},true);
+  assert.deepEqual(result.handoffs.map(e=>e.seq),[7,8,9,10]);
+});

@@ -25,3 +25,43 @@ export function roomStatus(roomJobs, connected) {
   if (roomJobs.length) return 'Assigned';
   return 'Idle';
 }
+
+export const EVENT_LABELS = Object.freeze({
+  queued: 'Queued', started: 'Execution started', assigned: 'Role assigned',
+  handoff: 'Role handoff', approval_requested: 'Approval requested',
+  approval_granted: 'Approval granted', approval_declined: 'Approval declined',
+  approval_timed_out: 'Approval timed out', approval_cancelled: 'Approval cancelled',
+  stop_requested: 'Stop requested', finished: 'Workflow ended', failed: 'Workflow failed',
+  cancelled: 'Workflow cancelled',
+});
+
+export function visibleEvents(journal, connected) {
+  if (!connected || !journal || !Array.isArray(journal.events)) return [];
+  return journal.events.filter(e => Object.hasOwn(EVENT_LABELS, e.kind)).slice(-256);
+}
+
+export function departmentEvents(events, id) {
+  return events.filter(e => e.role === id || e.from_role === id);
+}
+
+// A reconnect, new browser view or restarted server seeds the cursor without replay.
+export function advanceCursor(cursor, journal, connected) {
+  if (!connected || !journal || typeof journal.stream !== 'string' || !Number.isSafeInteger(journal.latest))
+    return { cursor:null, handoffs:[] };
+  const next = {stream:journal.stream, latest:journal.latest};
+  if (!cursor || cursor.stream !== next.stream) return {cursor:next, handoffs:[]};
+  if (next.latest <= cursor.latest) return {cursor, handoffs:[]};
+  const ids = new Set(departments.map(d=>d.id));
+  const handoffs = visibleEvents(journal,true).filter(e =>
+    e.seq > cursor.latest && e.seq <= next.latest && e.kind === 'handoff' &&
+    e.from_role !== e.role && ids.has(e.from_role) && ids.has(e.role));
+  return {cursor:next, handoffs:handoffs.slice(-4)};
+}
+
+export const QUALITY_MODES = ['auto','low','balanced','high'];
+export function resolveQuality(preference, { reduced=false, cores=0, memory=0, width=1200, slow=false }={}) {
+  if (reduced) return 'low';
+  if (preference !== 'auto' && QUALITY_MODES.includes(preference)) return preference;
+  if (slow || (cores > 0 && cores <= 4) || (memory > 0 && memory <= 4) || width < 600) return 'low';
+  return 'balanced';
+}
