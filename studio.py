@@ -175,7 +175,13 @@ def queued_worker(job,body,key):
 def team_worker(job,body,key):
     def activity(role):
         with lock: job["role"]=role
-    activity("executive")
+    # Report the actual workflow owner, not an invented specialist.
+    if body.mode in ("develop","proposal"):
+        activity("delivery")
+    elif body.mode == "chat":
+        activity(body.agent if body.conversation else "chat")
+    else:
+        activity("executive")
     def emit(message):
         with lock:
             job["log"]=(job["log"]+str(message)+"\n")[-30000:]
@@ -203,7 +209,6 @@ def team_worker(job,body,key):
         elif body.mode == "chat" and body.conversation:
             from model_gateway import infer
             from artixcode_agent import SECRET
-            activity(body.agent)
             if SECRET.search(body.task): raise ValueError("Secret filter")
             with closing(db()) as c:
                 previous=c.execute("SELECT role,content FROM messages WHERE conversation=? ORDER BY id DESC LIMIT 12",(body.conversation,)).fetchall()[::-1]

@@ -1,0 +1,81 @@
+/* V05.0A: original CSS 2.5D campus. No textures, external assets or WebGL. */
+.virtual-office{color:#e6eef1;background:#0b151a;border:1px solid #31474b;border-radius:18px;overflow:hidden;isolation:isolate;color-scheme:dark;container-type:inline-size}
+.virtual-office *{box-sizing:border-box}
+.virtual-office button{color:#edf8f7;background:#17272d;border:1px solid #344e53;border-radius:9px}
+.virtual-office button:hover:not(:disabled){background:#243c40;border-color:#82d9bd}
+.virtual-office button:focus-visible{outline:2px solid #baffdd;outline-offset:3px}
+.office-top{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px 20px;border-bottom:1px solid #2a4144;background:#101e24}
+.office-brand{display:flex;align-items:center;gap:10px;min-width:0}
+.office-brand img{width:41px;height:41px;object-fit:contain}
+.office-brand h2,.office-inspect h2{margin:0;color:#f0f8f6;font-size:19px;font-weight:650;letter-spacing:-.025em}
+.virtual-office small,.office-stats span{color:#a3bcbf;font-size:11px}
+.office-top>button{width:auto;white-space:nowrap;margin:0;font-size:12px}
+.office-stats{display:flex;gap:18px}
+.office-stats>div{display:grid;gap:1px;min-width:46px;text-align:center}
+.office-stats strong{font-size:19px;font-variant-numeric:tabular-nums;line-height:1.2}
+.office-world{background:radial-gradient(ellipse at 49% 44%,#28413c 0,#142c2a 50%,#0c181e 85%);padding:20px 20px 12px;position:relative}
+.office-campus{max-width:1060px;margin:auto;position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-areas:"architecture backend frontend" "security executive qa" "chat concourse delivery";gap:18px 22px;isolation:isolate;padding:10px}
+.campus-grid{position:absolute;z-index:-1;inset:0;background:repeating-linear-gradient(90deg,transparent 0 calc(33.333% - 12px),#54736d55 calc(33.333% - 12px) calc(33.333% + 12px),transparent calc(33.333% + 12px) 33.333%),repeating-linear-gradient(0deg,transparent 0 calc(33.333% - 9px),#54736d55 calc(33.333% - 9px) calc(33.333% + 9px),transparent calc(33.333% + 9px) 33.333%);border:1px solid #5d867747;border-radius:28px;opacity:.75}
+.virtual-office .office-room{position:relative;display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;min-width:0;min-height:142px;aspect-ratio:2.15;margin:0;padding:10px 12px 13px;text-align:left;border:1px solid #66878070;border-radius:24px 24px 30px 30px;background:linear-gradient(160deg,#28454b,#13262b 60%);box-shadow:0 8px 0 #0a171a,0 13px 14px #0007;overflow:hidden;transition:border-color .15s,transform .15s}
+.virtual-office .office-room:hover:not(:disabled),.virtual-office .room-selected{border-color:var(--room-accent);background:linear-gradient(160deg,#304d53,#182c30 60%);transform:translateY(-2px)}
+.room-architecture{grid-area:architecture}.room-backend{grid-area:backend}.room-frontend{grid-area:frontend}.room-security{grid-area:security}.room-executive{grid-area:executive}.room-qa{grid-area:qa}.room-chat{grid-area:chat}.room-delivery{grid-area:delivery}
+.room-heading{position:relative;z-index:3;display:grid;gap:3px;min-width:0}
+.room-title{color:#eefafa;font-weight:650;font-size:clamp(11px,1.2vw,15px);line-height:1.2;overflow-wrap:anywhere}
+.room-status{color:#b1c8c9;display:flex;align-items:center;gap:6px;font-size:10px;line-height:1}
+.room-status i,.office-legend i{width:7px;height:7px;border-radius:50%;display:inline-block;background:#87999c;flex:none}
+.room-active .room-status i,.office-legend .legend-active{background:#70e9bd;box-shadow:0 0 8px #70e9bd}
+.room-waiting .room-status i,.office-legend .legend-waiting{background:#f5c66d}
+.room-active .room-status{color:#a0ffe0}.room-waiting .room-status{color:#ffdda0}
+.room-interior{position:relative;flex:1;min-height:78px;perspective:350px;isolation:isolate}
+.room-glass{position:absolute;inset:10% 3% 29%;border:1px solid #8cc5ce55;border-radius:16px 16px 4px 4px;background:repeating-linear-gradient(90deg,#afdae70c 0 24%,#94bdca55 24% 25%,#9dc7cf0b 25% 49%,#94bdca55 49% 50%);box-shadow:inset 0 4px 12px #c6e8ee0c;z-index:-1}
+.room-floor{position:absolute;inset:30% 0 0;border-radius:25% 25% 38% 38%;background:repeating-linear-gradient(90deg,#ffffff08 0 1px,transparent 1px 24px),linear-gradient(145deg,#586b6c,#30484a);transform:rotateX(36deg);border:1px solid #b1cecd50;box-shadow:0 6px 0 #233538;z-index:-1}
+.office-desk{position:absolute;top:39%;width:36%;height:28%;background:linear-gradient(164deg,#c4d4d6,#74898e);transform:skewY(-7deg);border-radius:5px;box-shadow:0 5px 0 #33494d,0 12px 0 -4px #8b9fa1}
+.desk-0{left:13%}.desk-1{right:13%;transform:skewY(7deg)}
+.office-screen{position:absolute;width:43%;height:80%;bottom:65%;left:7%;background:linear-gradient(145deg,#387487,#0f303e);border:2px solid #263e48;border-radius:2px;box-shadow:0 2px 2px #0008}
+.secondary-screen{left:52%;width:34%;height:65%;background:linear-gradient(145deg,#476775,#1a333c)}
+.room-active .office-screen{background:linear-gradient(145deg,var(--room-accent),#246b73);box-shadow:0 0 6px var(--room-accent)}
+.office-keyboard{position:absolute;left:19%;top:30%;height:20%;width:48%;background:#29434b;border-radius:2px}
+.office-chair{position:absolute;left:34%;top:80%;width:29%;height:55%;background:linear-gradient(150deg,#214047,#101e24);border:1px solid #698087;border-radius:40% 40% 23% 23%;box-shadow:0 5px 0 -2px #0b151a}
+.office-plant{position:absolute;width:9%;height:20%;bottom:5%;background:linear-gradient(90deg,#516763,#87938b);border-radius:4px 4px 35% 35%;box-shadow:0 3px 4px #0006}
+.office-plant:before{content:"";position:absolute;width:145%;height:180%;bottom:80%;left:-22%;border-radius:70% 40% 60% 40%;background:radial-gradient(ellipse at 35% 35%,#79a96b,#397951 55%,#183c32);transform:rotate(-16deg)}
+.plant-left{left:2%}.plant-right{right:2%}
+.room-base{position:absolute;bottom:0;left:10%;right:10%;height:3px;background:var(--room-accent);border-radius:50%;opacity:.45}
+.room-selected .room-base,.room-active .room-base,.room-waiting .room-base{opacity:1;box-shadow:0 0 10px var(--room-accent)}
+.room-active .room-base{animation:office-glow 1.8s ease-in-out infinite alternate}
+@keyframes office-glow{to{opacity:.52}}
+.core-platform{position:absolute;z-index:2;left:31%;width:38%;top:5%;bottom:0;display:grid;place-items:center;border-radius:50%;background:radial-gradient(ellipse,#253d46 30%,#12232a 70%);border:1px solid #77d9bf88;box-shadow:0 6px 0 #1b3739}
+.core-platform img{width:65%;max-height:70%;object-fit:contain;z-index:1}
+.core-ring{position:absolute;inset:5%;border:1px solid #71e5c089;border-radius:50%;transform:rotate(-25deg);border-left-style:dashed}
+.core-ring.inner{inset:13%;transform:rotate(25deg);border-right-style:dashed}
+.room-active .core-ring{animation:office-rotate 5s linear infinite;box-shadow:0 0 12px #71e5c055}
+.room-active .core-ring.inner{animation-direction:reverse}
+@keyframes office-rotate{to{transform:rotate(335deg)}}
+.room-executive .office-desk{width:26%;top:48%}.room-executive .desk-0{left:3%}.room-executive .desk-1{right:3%}
+.office-concourse{grid-area:concourse;display:grid;place-items:center;position:relative;min-height:100px}
+.concourse-garden{position:absolute;inset:12% 8%;border-radius:50%;background:radial-gradient(ellipse,#294b40 30%,#386449 32% 45%,#152e29 47% 55%,#556d69 58% 66%,transparent 67%);box-shadow:inset 0 0 18px #182f2a}
+.concourse-sign{position:relative;display:grid;justify-items:center;gap:3px;font-size:10px;font-weight:700;letter-spacing:.14em;color:#d5e8e0}
+.concourse-sign img{width:34px;height:34px;object-fit:contain}
+.office-legend{display:flex;gap:14px;flex-wrap:wrap;align-items:center;justify-content:center;font-size:11px;color:#b1c8c9;padding:17px 2px 0}
+.office-legend span{display:flex;align-items:center;gap:5px}
+.office-inspect{padding:16px 20px;background:#101e24;border-top:1px solid #2a4144}
+.office-inspect-title{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.office-status-text{font-size:12px;border:1px solid #486463;border-radius:999px;padding:5px 12px;color:#d4ece5}
+.office-inspect p{margin:7px 0;color:#c0d2d2}
+.office-inspect ul{list-style:none;margin:8px 0;padding:0}
+.office-inspect li{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid #34484b;overflow-wrap:anywhere}
+.office-actions{display:flex;gap:8px;margin:8px 0}.office-actions button{width:auto;font-size:12px;margin:0}
+@container(max-width:900px){.office-campus{gap:12px}.virtual-office .office-room{padding:8px;min-height:124px}.office-world{padding:12px 8px}.office-top{padding:12px;gap:8px}.office-stats{gap:8px}}
+@container(max-width:700px){.office-top{flex-wrap:wrap}.office-stats{order:3;width:100%;justify-content:space-around}.office-campus{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"executive executive" "architecture backend" "frontend security" "qa chat" "delivery concourse";gap:13px;padding:6px}.room-executive{max-height:170px}.campus-grid{display:none}.office-inspect{padding:12px}.office-brand h2{font-size:16px}.office-legend{justify-content:start}.office-actions{flex-wrap:wrap}}
+@container(max-width:270px){.office-campus{grid-template-columns:minmax(0,1fr);grid-template-areas:"executive" "architecture" "backend" "frontend" "security" "qa" "chat" "delivery" "concourse"}}
+@media(prefers-reduced-motion:reduce){.virtual-office *{animation:none!important;transition:none!important}}
+
+/* Department-specific, static furnishings: no simulated worker avatars. */
+.room-architecture .room-equipment{position:absolute;left:43%;top:8%;width:14%;height:25%;border:1px solid #98aeb9;border-radius:3px;background:repeating-linear-gradient(0deg,#91b0c84d 0 1px,transparent 1px 7px),repeating-linear-gradient(90deg,#91b0c84d 0 1px,#284456 1px 8px);box-shadow:0 3px 0 #16292f}
+.room-security .room-equipment,.room-qa .room-equipment,.room-delivery .room-equipment{position:absolute;left:44%;top:14%;width:12%;height:52%;border:1px solid #789298;border-radius:3px;background:repeating-linear-gradient(0deg,#375258 0 8%,#15262b 8% 24%);box-shadow:3px 3px 0 #101b21}
+.room-delivery .room-equipment{background:repeating-linear-gradient(0deg,#8b9c7a 0 8%,#39483f 8% 25%)}
+.room-frontend .secondary-screen{height:95%;width:31%;transform:rotate(-4deg)}
+.room-chat .office-desk{background:linear-gradient(160deg,#b4a9a2,#746b66);border-radius:40%;height:35%;width:32%}
+.room-chat .office-screen{height:58%;bottom:45%;width:42%}
+.room-chat .room-equipment{position:absolute;left:42%;width:16%;top:48%;height:26%;background:#a7b7ad;border-radius:50%;box-shadow:0 4px 0 #465d55}
+.room-selected .room-glass{border-color:var(--room-accent)}
+@media(max-width:1100px){.minimal-shell.inspector-hidden .icon-rail{grid-row:1}}
